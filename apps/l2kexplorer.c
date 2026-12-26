@@ -38,13 +38,16 @@ enum {
     ID_ARR_NAME, ID_ARR_SIZE, ID_ARR_TYPE, ID_ARR_DATE,
     ID_FAV_ADD, ID_FAV_ORG,
     ID_SENDTO_DESKTOP, ID_SENDTO_MYDOCS,
-    ID_MOUNT, ID_UNMOUNT, ID_EJECT
+    ID_MOUNT, ID_UNMOUNT, ID_EJECT, ID_DRIVE_LETTERS, ID_QUICK_EJECT
 };
 
+enum { ID_EJECT_CHOICE_BASE = 9000, EJECT_CHOICES_MAX = 64 };
+
 /* Shell namespace node kinds. */
-enum { K_FS = 0, K_DESKTOP, K_MYCOMPUTER, K_NETWORK, K_RECYCLE };
+enum { K_FS = 0, K_DESKTOP, K_MYCOMPUTER, K_NETWORK, K_RECYCLE, K_DRIVE };
 
 typedef struct { int kind; char path[1024]; } Node;
+static int drive_open(const char *dev);
 
 typedef struct {
     W2kWin     *win;
@@ -678,9 +681,29 @@ static int navigate_path(const char *p, int record)
  * did, or -1 for anything else, which is a path. */
 static int open_place(const char *t)
 {
-    if (!strcasecmp(t, "My Computer") || !strcmp(t, "C:") || !strcmp(t, "C:\\")) {
+    if (!strcasecmp(t, "My Computer")) {
         Node nd = { K_MYCOMPUTER, { 0 } };
         return navigate(&nd, 1);
+    }
+    if(isalpha((unsigned char)t[0]) && t[1]==':' && (!t[2] || t[2]=='\\' || t[2]=='/')) {
+        char letter=(char)toupper((unsigned char)t[0]);
+        if(letter=='C') {
+            char path[2048];snprintf(path,sizeof path,"/%s",t+2);
+            for(char *p=path;*p;p++) if(*p=='\\') *p='/';
+            return navigate_path(path,1);
+        }
+        W2kDrive drives[64];int n=w2k_fs_drives_all(drives,64);
+        for(int i=0;i<n;i++) if(drives[i].letter==letter) {
+            if(!drive_open(drives[i].dev)) return 0;
+            const char *sub=t+2;while(*sub=='\\'||*sub=='/') sub++;
+            if(*sub) {
+                char path[2048],suffix[1024];snprintf(suffix,sizeof suffix,"%s",sub);
+                for(char *p=suffix;*p;p++) if(*p=='\\') *p='/';
+                path_join(path,sizeof path,ex.cur.path,suffix);return navigate_path(path,1);
+            }
+            return 1;
+        }
+        w2k_msgbox(ex.win,"Windows Explorer","The drive is not available.",MB_OK|MB_ICONERROR);return 0;
     }
     if (!strcasecmp(t, "Desktop")) {
         Node nd = { K_DESKTOP, { 0 } };
@@ -830,6 +853,7 @@ static void on_tree_select(void *u, W2kTreeNode *n)
 {
     (void)u;
     if (!n->data) return;
+    if(((Node*)n->data)->kind==K_DRIVE) {drive_open(((Node*)n->data)->path);return;}
     navigate((Node *)n->data, 1);
 }
 
@@ -848,13 +872,12 @@ static void tree_fill_computer(W2kTreeNode *mc)
                                   ICO_DRIVE_HDD, mknode(K_FS, "/"));
     c->has_kids = 1;
     W2kDrive dr[16];
-    int nd = w2k_fs_drives(dr, 16);
+    int nd = w2k_fs_drives_all(dr, 16);
     for (int i = 0; i < nd; i++) {
         char label[256];
         snprintf(label, sizeof label, "%.200s (%c:)", dr[i].label, dr[i].letter);
         int ico = dr[i].optical ? ICO_DRIVE_CD : dr[i].removable ? ICO_DRIVE_FLOPPY : ICO_DRIVE_HDD;
-        w2k_tree_add(ex.tree, mc, label, ico, ico, mknode(K_FS, dr[i].path))->has_kids =
-            dir_has_subdirs(dr[i].path);
+        w2k_tree_add(ex.tree, mc, label, ico, ico, mknode(K_DRIVE, dr[i].dev))->has_kids = 0;
     }
 }
 
@@ -1426,7 +1449,6 @@ static void spawn(const char *fmt, const char *arg)
     if (pid > 0) { int st; waitpid(pid, &st, 0); }
 }
 
-static void drive_open(const char *dev);
 
 /* File systems with no permissions of their own: FAT, exFAT and NTFS
  * (the kernel's and ntfs-3g's, which is FUSE) mount with every file
@@ -1481,7 +1503,7 @@ static void on_activate(void *u, int idx)
     if (ex.cur.kind == K_DESKTOP || ex.cur.kind == K_MYCOMPUTER) {
         Node nd = { K_FS };
         if (!strcmp(e->target, "@controlpanel")) { spawn("%s", "l2kcontrol"); return; }
-        if (e->dev[0] && !e->mounted) { drive_open(e->dev); return; }
+        if (e->dev[0]) { drive_open(e->dev); return; }
         if (e->target[0]) { navigate_path(e->target, 1); return; }
         if (!strcmp(e->name, "Local Disk (C:)")) snprintf(nd.path, sizeof nd.path, "/");
         else if (!strcmp(e->name, "My Documents")) snprintf(nd.path, sizeof nd.path, "%s", ex.home);
@@ -2016,20 +2038,68 @@ static void drives_changed(void)
     if (ex.cur.kind == K_MYCOMPUTER) refill_list();
     w2k_win_dirty(ex.win);
 }
+static void drive_config_timer(void *unused)
+{
+    (void)unused;static unsigned long stamp;unsigned long now=w2k_drive_map_stamp();
+    if(now!=stamp && !w2k_win_modal_depth()) {stamp=now;drives_changed();}
+}
+static int drive_lookup(const char *dev,W2kDrive *drive)
+{
+    W2kDrive drives[64];int n=w2k_fs_drives_all(drives,64);
+    for(int i=0;i<n;i++) if(!strcmp(drives[i].dev,dev) || !strcmp(drives[i].id,dev) ||
+        (drives[i].kind && w2k_drive_same_disk(drives[i].dev,dev))) {*drive=drives[i];return 1;}
+    memset(drive,0,sizeof *drive);snprintf(drive->dev,sizeof drive->dev,"%s",dev);return 0;
+}
+static long long cached_media_size(const char *dev)
+{
+    char real[1024],path[1200];if(!realpath(dev,real)) return -1;
+    const char *base=strrchr(real,'/');if(!base) return -1;
+    snprintf(path,sizeof path,"/sys/class/block/%s/size",base+1);
+    FILE *f=fopen(path,"r");if(!f) return -1;long long size=-1;
+    if(fscanf(f,"%lld",&size)!=1) size=-1;
+    fclose(f);return size;
+}
+static int no_medium_error(const char *error)
+{ return strstr(error,"No medium found") || strstr(error,"No media") || strstr(error,"NoMedium"); }
 
 /* Mount `dev`; its mount point goes to `mnt`. */
 static int drive_mount(const char *dev, char *mnt, int n)
 {
     if (!need_udisks()) return 0;
-    char q[300], cmd[400], err[2048];
-    w2k_shell_quote(dev, q, sizeof q);
-    snprintf(cmd, sizeof cmd, "udisksctl mount -b %s </dev/null", q);
-    progress_run("Mount", cmd, 0, "", "", "Mounting the drive...", ICO_DRIVE_HDD, err, sizeof err);
-    /* Mounted already, by someone else, is as good. */
-    int ok = mount_point_of(dev, mnt, n);
-    if (!ok && err[0]) drive_error("Mount", "The drive could not be mounted.", err);
-    drives_changed();
-    return ok;
+    char original[128];snprintf(original,sizeof original,"%s",dev);
+    for(;;) {
+        W2kDrive drive;drive_lookup(original,&drive);
+        if(mount_point_of(drive.dev,mnt,n)) return 1;
+        char q[1100],cmd[1600],err[2048]={0};
+        if(drive.kind) {
+            char real[512];
+            if(!realpath(drive.disk[0]?drive.disk:drive.dev,real)) {
+                drive_error("Windows Explorer","The drive is not connected.",strerror(errno));return 0;
+            }
+            const char *base=strrchr(real,'/');base=base?base+1:real;
+            if(strspn(base,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=strlen(base)) return 0;
+            snprintf(cmd,sizeof cmd,"LC_ALL=C timeout 20 busctl call org.freedesktop.UDisks2 /org/freedesktop/UDisks2/block_devices/%s org.freedesktop.UDisks2.Block Rescan 'a{sv}' 0 </dev/null",base);
+            int scan=progress_run("Mount",cmd,0,"","","Checking the drive...",ICO_DRIVE_FLOPPY,err,sizeof err);
+            if(!scan && !err[0]) return 0;
+            if(no_medium_error(err) || (scan && cached_media_size(real)==0)) {
+                if(w2k_no_disk_dialog(ex.win,drive.letter)==ID_TRYAGAIN) continue;
+                return 0;
+            }
+            if(!scan) {drive_error("Mount","The drive could not be checked.",err);return 0;}
+            drive_lookup(original,&drive); /* refreshed partition/volume metadata */
+        }
+        w2k_shell_quote(drive.dev,q,sizeof q);
+        snprintf(cmd,sizeof cmd,"LC_ALL=C udisksctl mount -b %s </dev/null",q);
+        err[0]=0;
+        progress_run("Mount",cmd,0,"","","Mounting the drive...",ICO_DRIVE_HDD,err,sizeof err);
+        int ok=mount_point_of(drive.dev,mnt,n);
+        if(!ok && drive.kind && no_medium_error(err)) {
+            if(w2k_no_disk_dialog(ex.win,drive.letter)==ID_TRYAGAIN) continue;
+            return 0;
+        }
+        if(!ok && err[0]) drive_error("Mount","The drive could not be mounted.",err);
+        drives_changed();return ok;
+    }
 }
 
 static void drive_unmount(const char *dev, const char *mnt)
@@ -2050,11 +2120,29 @@ static void drive_unmount(const char *dev, const char *mnt)
     drives_changed();
 }
 
+static void leave_unmounted_drive(const W2kDrive *drive)
+{
+    if(ex.cur.kind==K_FS && drive->mounted && under_dir(ex.cur.path,drive->path)) {
+        Node computer={K_MYCOMPUTER,{0}};
+        navigate(&computer,1);
+    }
+}
+
 /* Eject: every volume on the disk unmounted, then a USB stick or card
  * powered off -- Safely Remove Hardware -- or a disc's tray opened. */
 static void drive_eject(const char *dev, int optical)
 {
     if (!need_udisks()) return;
+    W2kDrive drive;drive_lookup(dev,&drive);
+    if(drive.kind==W2K_DRIVE_FLOPPY) {
+        if(drive.mounted) drive_unmount(drive.dev,drive.path);
+        if(!mount_point_of(drive.dev,(char[1024]){0},1024)) {
+            leave_unmounted_drive(&drive);
+            w2k_msgbox(ex.win,"Safe To Remove Hardware","You can now remove the disk from the drive.",MB_OK|MB_ICONINFO);
+        }
+        return;
+    }
+    if(drive.kind==W2K_DRIVE_ZIP) optical=1; /* eject the medium, not its controller */
     char q[300], cmd[1400], err[2048];
     w2k_shell_quote(dev, q, sizeof q);
     snprintf(cmd, sizeof cmd,
@@ -2064,6 +2152,7 @@ static void drive_eject(const char *dev, int optical)
              q, q, optical ? "eject \"$DISK\"" : "udisksctl power-off -b \"$DISK\" </dev/null");
     int ok = progress_run("Eject", cmd, 0, "", "", "Stopping the device...",
                           optical ? ICO_DRIVE_CD : ICO_DRIVE_FLOPPY, err, sizeof err);
+    if(ok) leave_unmounted_drive(&drive);
     drives_changed();
     if (ok && !optical)
         w2k_msgbox(ex.win, "Safe To Remove Hardware",
@@ -2074,11 +2163,12 @@ static void drive_eject(const char *dev, int optical)
 
 /* Opening a drive that is not mounted mounts it first, as a Windows user
  * would expect a drive simply to open. */
-static void drive_open(const char *dev)
+static int drive_open(const char *dev)
 {
     char d[128], mnt[1024];
     snprintf(d, sizeof d, "%s", dev);          /* the entry goes with the refill */
-    if (drive_mount(d, mnt, sizeof mnt)) navigate_path(mnt, 1);
+    if (drive_mount(d, mnt, sizeof mnt)) return navigate_path(mnt, 1);
+    return 0;
 }
 
 /* The drive selected in My Computer, or NULL. */
@@ -2099,6 +2189,7 @@ static void add_drive_items(W2kMenu *m)
     if (e->mounted) w2k_menu_item(m, ID_UNMOUNT, "&Unmount", NULL, ICO_NONE);
     else            w2k_menu_item(m, ID_MOUNT, "&Mount", NULL, ICO_NONE);
     if (e->ejectable) w2k_menu_item(m, ID_EJECT, "&Eject", NULL, ICO_NONE);
+    w2k_menu_item(m,ID_DRIVE_LETTERS,"Change Drive Letter and Paths...",NULL,ICO_NONE);
 }
 
 static void drive_command(int id)
@@ -2109,9 +2200,59 @@ static void drive_command(int id)
     int optical = e->optical;
     snprintf(dev, sizeof dev, "%s", e->dev);
     snprintf(mnt, sizeof mnt, "%s", e->target);
-    if (id == ID_MOUNT) drive_mount(dev, mnt, sizeof mnt);
+    if(id==ID_DRIVE_LETTERS) {char name[256];snprintf(name,sizeof name,"%s",e->name);w2k_drive_letter_dialog(ex.win,dev,name);drives_changed();}
+    else if (id == ID_MOUNT) drive_mount(dev, mnt, sizeof mnt);
     else if (id == ID_UNMOUNT) drive_unmount(dev, mnt);
     else drive_eject(dev, optical);
+}
+
+/* A quick drive chooser is available in every folder. Keep the menu's
+ * device identities, rather than looking up its indexes after a refresh. */
+static W2kDrive eject_choices[EJECT_CHOICES_MAX];
+static int neject_choices;
+static W2kMenu *build_eject_choices(void)
+{
+    W2kMenu *menu=w2k_menu_new();
+    W2kDrive drives[EJECT_CHOICES_MAX];
+    int n=w2k_fs_drives_all(drives,EJECT_CHOICES_MAX);
+    neject_choices=0;
+    for(int i=0;i<n;i++) if(drives[i].ejectable) {
+        char label[180];snprintf(label,sizeof label,"%s (%c:)",drives[i].label,drives[i].letter);
+        int icon=drives[i].optical?ICO_DRIVE_CD:ICO_DRIVE_FLOPPY;
+        w2k_menu_item(menu,ID_EJECT_CHOICE_BASE+neject_choices,label,NULL,icon);
+        eject_choices[neject_choices++]=drives[i];
+    }
+    if(!neject_choices) {
+        w2k_menu_item(menu,0,"No removable drives",NULL,ICO_NONE);
+        w2k_menu_disable(menu);
+    }
+    return menu;
+}
+static void quick_eject_choice(int id)
+{
+    int index=id-ID_EJECT_CHOICE_BASE;
+    if(index<0 || index>=neject_choices) return;
+    W2kDrive chosen=eject_choices[index],current;
+    const char *identity=chosen.id[0]?chosen.id:chosen.dev;
+    if(!drive_lookup(identity,&current) || !current.ejectable) {
+        w2k_msgbox(ex.win,"Eject","The drive is no longer available.",MB_OK|MB_ICONERROR);
+        return;
+    }
+    drive_eject(current.dev,current.optical);
+}
+static void add_quick_eject(W2kMenu *menu)
+{
+    w2k_menu_sep(menu);
+    w2k_menu_sub(menu,"E&ject",ICO_DRIVE_FLOPPY,build_eject_choices());
+}
+static void quick_eject(void)
+{
+    W2kMenu *menu=build_eject_choices();
+    Window child;int x=ex.tb->r.x,y=ex.tb->r.y+ex.tb->r.h;
+    for(int i=0;i<ex.tb->n;i++) if(ex.tb->b[i].id==ID_QUICK_EJECT) x=ex.tb->b[i].x;
+    XTranslateCoordinates(w2k.dpy,ex.win->win,w2k.root,w2k_px(x),w2k_px(y),&x,&y,&child);
+    int id=w2k_menu_popup(menu,x,y,MPOP_LEFT);
+    w2k_menu_free(menu);quick_eject_choice(id);
 }
 
 /* Strip the archive extension off a name, whichever format's it is. */
@@ -2629,6 +2770,7 @@ static W2kMenu *build_file(void *u)
     w2k_menu_item(m, ID_OPENWITH, "Open &With...", NULL, ICO_NONE);
     if (!has || ex.cur.kind != K_FS) w2k_menu_disable(m);
     add_drive_items(m);
+    if(!selected_drive()) add_quick_eject(m);
     w2k_menu_sep(m);
     {
         W2kMenu *st = w2k_menu_new();
@@ -2812,6 +2954,7 @@ static W2kMenu *build_folder_context(void)
         w2k_menu_item(m, ID_EMPTYBIN, "&Empty Recycle Bin", NULL, ICO_DELETE);
         if (w2k_trash_count() <= 0) w2k_menu_disable(m);
     }
+    add_quick_eject(m);
     return m;
 }
 
@@ -3032,6 +3175,10 @@ static void layout(W2kWin *w);
 
 static void command(void *user, int id)
 {
+    if(id>=ID_EJECT_CHOICE_BASE && id<ID_EJECT_CHOICE_BASE+EJECT_CHOICES_MAX) {
+        quick_eject_choice(id);return;
+    }
+
     if (id >= FAV_BASE && id < FAV_BASE + FAV_MAX) {
         favorites_open(id - FAV_BASE);
         return;
@@ -3110,7 +3257,8 @@ static void command(void *user, int id)
     }
     case ID_SENDTO_MYDOCS: do_send_to_mydocs(); break;
     case ID_OPENWITH:      do_open_with(); break;
-    case ID_MOUNT: case ID_UNMOUNT: case ID_EJECT: drive_command(id); break;
+    case ID_QUICK_EJECT: quick_eject();break;
+    case ID_MOUNT: case ID_UNMOUNT: case ID_EJECT: case ID_DRIVE_LETTERS: drive_command(id); break;
     case ID_SELECTALL:
         for (int i = 0; i < ex.list->n; i++) ex.list->items[i].selected = 1;
         if (ex.list->n) ex.list->sel = 0;
@@ -3675,6 +3823,9 @@ int main(int argc, char **argv)
     w2k_toolbar_sep(ex.tb);
     w2k_toolbar_add(ex.tb, ID_PROPS, ICO_PROPERTIES, NULL);
     w2k_toolbar_add(ex.tb, ID_VIEWS, ICO_VIEWS, NULL);
+    w2k_toolbar_sep(ex.tb);
+    w2k_toolbar_add(ex.tb, ID_QUICK_EJECT, ICO_DRIVE_FLOPPY, "Eject");
+    w2k_toolbar_drop(ex.tb,8);
 
     ex.addr = w2k_combo_new(1);           /* editable path with Tab complete */
     if (ex.addr->edit) w2k_edit_bind(ex.addr->edit, ex.win);
@@ -3733,10 +3884,16 @@ int main(int argc, char **argv)
     w2k_dnd_on_drop = ex_on_drop;
     w2k_dnd_will_accept = ex_will_accept;
 
-    /* Development aid: W2K_EXPLORER_DEMO=zip|unzip|progress puts that
-     * dialog up first, so W2K_RENDER can picture it. */
+    /* Development aid: W2K_EXPLORER_DEMO=no-disk|drive-letters|zip|unzip|
+     * progress puts that dialog up first, so W2K_RENDER can picture it. */
     const char *demo = getenv("W2K_EXPLORER_DEMO");
-    if (demo && !strcmp(demo, "zip")) {
+    if(demo && !strcmp(demo,"no-disk")) {
+        const char *letter=getenv("W2K_DEMO_DRIVE_LETTER");
+        w2k_no_disk_dialog(ex.win,letter&&isalpha((unsigned char)*letter)?(char)toupper((unsigned char)*letter):'A');
+    } else if(demo && !strcmp(demo,"drive-letters")) {
+        const char *device=getenv("W2K_DEMO_DRIVE_DEVICE");
+        w2k_drive_letter_dialog(ex.win,device&&*device?device:"/dev/disk/by-id/w2k-demo-floppy-missing","Floppy drive");
+    } else if (demo && !strcmp(demo, "zip")) {
         ArcDlg a; memset(&a, 0, sizeof a);
         a.chk_label[0] = "&Include subfolders"; a.chk_label[1] = "&Store relative paths";
         a.chk_label[2] = "&Delete files after adding"; a.chk[0] = a.chk[1] = 1;
@@ -3757,9 +3914,11 @@ int main(int argc, char **argv)
         run_with_progress("Compressing...", "for i in 1 2 3 4; do echo \"  adding: photos/holiday $i.jpg (deflated 3%)\"; sleep 1; done",
                           10, ex.home, "Archive.zip");
     }
+    w2k_add_timer(1000,drive_config_timer,NULL);
     w2k_win_show(ex.win);
     w2k_run();
 
+    w2k_del_timer(drive_config_timer,NULL);
     viewmem_store();                 /* the folder we were looking at */
     viewmem_save();
     w2k_menubar_free(ex.mb);

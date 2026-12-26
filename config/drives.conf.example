@@ -1,0 +1,17 @@
+; Example only: replace these device paths with your own stable links.
+; Save as ~/.w2k/drives.conf or /etc/linux2000/drives.conf.
+[general]
+version = 1
+reserved_letters = B,C
+
+[drive.floppy]
+device_id = /dev/disk/by-id/usb-YOUR_FLOPPY_ADAPTER
+letter = A
+kind = floppy
+visible_when_empty = true
+
+[drive.zip]
+device_path = /dev/disk/by-path/YOUR_ZIP_CONNECTION
+letter = Z
+kind = zip
+visible_when_empty = true

@@ -379,7 +379,7 @@ int w2k_fs_drives(W2kDrive *out, int max)
         n++;
     }
     fclose(f);
-    return n;
+    return w2k_drive_map_apply(out, n, max, 0);
 }
 
 /* KEY="value" out of a line of lsblk -P, which writes odd bytes as \xHH. */
@@ -448,7 +448,8 @@ int w2k_fs_drives_all(W2kDrive *out, int max)
             for (int i = 0; i < mounted; i++) if (!strcmp(out[i].dev, path)) out[i].ejectable = eject;
             continue;
         }
-        if (n >= max || !path[0] || !mountable_fs(fs) || system_parttype(pt)) continue;
+        if (n >= max || !path[0] || system_parttype(pt)) continue;
+        if (!mountable_fs(fs) && !(eject && (!strcmp(type, "disk") || rom))) continue;
         W2kDrive *d = &out[n];
         memset(d, 0, sizeof *d);
         snprintf(d->dev, sizeof d->dev, "%s", path);
@@ -461,7 +462,7 @@ int w2k_fs_drives_all(W2kDrive *out, int max)
         n++;
     }
     pclose(f);
-    return n;
+    return w2k_drive_map_apply(out, n, max, 1);
 }
 
 /* An Internet shortcut, the way Windows makes one when a link is dropped

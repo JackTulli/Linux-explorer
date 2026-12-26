@@ -347,6 +347,7 @@ fi
 if ! pgrep -u "$(id -u)" -f 'polkit.*agent' >/dev/null 2>&1 &&
    ! pgrep -u "$(id -u)" -x lxpolkit >/dev/null 2>&1; then
     for agent in lxpolkit \
+        /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
         /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
         /usr/libexec/polkit-gnome-authentication-agent-1 \
         /usr/lib/x86_64-linux-gnu/polkit-gnome/polkit-gnome-authentication-agent-1 \

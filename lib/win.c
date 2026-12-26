@@ -1069,6 +1069,12 @@ int w2k_msgbox(W2kWin *over, const char *title, const char *text, int flags)
     default:              w2k_sound_play(SND_DEFAULT); break;
     }
     switch (flags & 0x0f) {
+    case MB_CANCELTRYCONTINUE:
+        m.nbtn = 3;
+        m.label[0] = "Cancel"; m.ids[0] = ID_CANCEL;
+        m.label[1] = "Try Again"; m.ids[1] = ID_TRYAGAIN;
+        m.label[2] = "Continue"; m.ids[2] = ID_CONTINUE;
+        break;
     case MB_OKCANCEL:
         m.nbtn = 2;
         m.label[0] = "OK";     m.ids[0] = ID_OK;
