@@ -84,6 +84,21 @@ static Vol vols[MAX_VOLS];
 static int nvols;
 static DRegion regions[MAX_DISKS * (MAX_PARTS + 2)];
 static int nregions;
+/* One cached letter map per refresh; painting never probes media. */
+static W2kDrive display_drives[64];
+static int ndisplay_drives;
+static void drive_display_name(const char *dev,const char *name,const char *mount,char *out,size_t n)
+{
+    if(!strcmp(mount,"/")) {snprintf(out,n,"%s (C:)",name);return;}
+    for(int i=0;i<ndisplay_drives;i++) {
+        W2kDrive *d=&display_drives[i];
+        if(!strcmp(d->dev,dev) || (d->kind && w2k_drive_same_disk(d->dev,dev))) {
+            snprintf(out,n,"%s (%c:)",d->kind?d->label:name,d->letter);return;
+        }
+    }
+    snprintf(out,n,"%s%s%s%s",name,*mount?" (":"",mount,*mount?")":"");
+}
+
 
 /* Children of partitions (LVM, LUKS) make them busy; recorded while
  * reading, matched afterwards. */
@@ -911,7 +926,7 @@ enum { ID_EXIT = 100, ID_REFRESH, ID_RESCAN, ID_HELP, ID_ABOUT, ID_SETTINGS,
        /* the tasks */
        ID_OPEN, ID_EXPLORE, ID_ACTIVE, ID_MOUNT, ID_FORMAT, ID_EXTEND, ID_SHRINK,
        ID_MIRROR, ID_DELETE, ID_PROPERTIES, ID_CREATE, ID_INIT, ID_DYNAMIC, ID_GPT,
-       ID_EJECT };
+       ID_EJECT, ID_DRIVE_LETTERS };
 
 enum { PANE_VOLUMES, PANE_DISKS, PANE_GRAPH, PANE_NONE };
 
@@ -972,9 +987,8 @@ static void fill_volume_list(void)
         int icon = v->rom ? ICO_DRIVE_CD : ICO_DRIVE_HDD;
         if (v->disk >= 0 && disks[v->disk].rm) icon = ICO_DRIVE_FLOPPY;
         int row = w2k_list_add(l, icon, v);
-        char b[64], c[64];
-        snprintf(b, sizeof b, "%s%s%s%s", v->name, v->mount[0] ? " (" : "",
-                 v->mount[0] ? v->mount : "", v->mount[0] ? ")" : "");
+        char b[256], c[64];
+        drive_display_name(v->path,v->name,v->mount,b,sizeof b);
         w2k_list_set(l, row, 0, b);
         w2k_list_set(l, row, 1, v->layout);
         w2k_list_set(l, row, 2, v->type);
@@ -1134,7 +1148,7 @@ static void draw_graph(Drawable dst)
         fit_text(d, F_UI, lx + 4, y + 4 + fh + 2, tw, dk->rom ? "DVD" : dk->rm ? "Removable" : "Basic");
         if (dk->size) fit_text(d, F_UI, lx + 4, y + 4 + 2 * (fh + 2), tw, fmt_size(dk->size, b, sizeof b));
         fit_text(d, F_UI, lx + 4, y + 4 + 3 * (fh + 2), tw,
-                 dk->rom && !dk->size ? "No Media" : dk->ro ? "Read-only" : "Online");
+                 (dk->rom || dk->rm) && !dk->size ? "No Media" : dk->ro ? "Read-only" : "Online");
         w2k_vline(d, lx + DISK_LABEL_W, y, rh, C_BLACK);
         /* The regions. */
         for (int r = 0; r < nregions; r++) {
@@ -1156,7 +1170,7 @@ static void draw_graph(Drawable dst)
             char l1[128], l2[64], l3[64];
             int ty = ry + STRIPE_H + 4;
             if (rg->part == -2) {
-                snprintf(l1, sizeof l1, "DVD (%s)", dk->path);
+                drive_display_name(dk->path,"DVD","",l1,sizeof l1);
                 snprintf(l2, sizeof l2, "No Media");
                 l3[0] = 0;
             } else if (rg->part < 0) {
@@ -1164,8 +1178,7 @@ static void draw_graph(Drawable dst)
                 snprintf(l2, sizeof l2, "%s", rg->inext ? "Free space" : "Unallocated");
                 l3[0] = 0;
             } else if (dk->wholefs || dk->rom) {
-                snprintf(l1, sizeof l1, "%s%s%s%s", dk->label[0] ? dk->label : dk->name,
-                         dk->mount[0] ? " (" : "", dk->mount[0] ? dk->mount : "", dk->mount[0] ? ")" : "");
+                drive_display_name(dk->path,dk->label[0]?dk->label:dk->name,dk->mount,l1,sizeof l1);
                 snprintf(l2, sizeof l2, "%s %s", fmt_size(dk->size, b, sizeof b), fs_name(dk->fstype));
                 snprintf(l3, sizeof l3, "Healthy");
             } else {
@@ -1173,8 +1186,7 @@ static void draw_graph(Drawable dst)
                 char nm[80];
                 part_volname(dk, i, p, nm, sizeof nm);
                 if (p->extended) snprintf(nm, sizeof nm, "Extended partition");
-                snprintf(l1, sizeof l1, "%s%s%s%s", nm, p->mount[0] ? " (" : "",
-                         p->mount[0] ? p->mount : "", p->mount[0] ? ")" : "");
+                drive_display_name(p->path,nm,p->mount,l1,sizeof l1);
                 snprintf(l2, sizeof l2, "%s %s", fmt_size(p->size, b, sizeof b),
                          p->extended ? "" : fs_name(p->fstype));
                 part_status(p, l3, sizeof l3);
@@ -2177,6 +2189,12 @@ static void command(void *u, int id)
         return;
     case ID_DELETE:  if (rg) do_delete(rg); return;
     case ID_ACTIVE:  if (rg) do_active(rg); return;
+    case ID_DRIVE_LETTERS:
+        if(p) w2k_drive_letter_dialog(app.win,p->path,p->path);
+        else if(v) w2k_drive_letter_dialog(app.win,v->path,v->name);
+        else if(app.sel_disk>=0) w2k_drive_letter_dialog(app.win,disks[app.sel_disk].path,disks[app.sel_disk].model);
+        else if(rg) w2k_drive_letter_dialog(app.win,disks[rg->disk].path,disks[rg->disk].model);
+        refresh();return;
     case ID_MOUNT:
         if (p) { char nm[80]; part_volname(&disks[rg->disk], rg->disk, p, nm, sizeof nm); do_mount(p->path, nm, p->mount); }
         else if (v) do_mount(v->path, v->name, v->mount);
@@ -2223,6 +2241,7 @@ static W2kMenu *build_tasks(void)
     Part *p = region_part(rg);
     if (app.graph_focus && app.sel_disk >= 0) {
         Disk *d = &disks[app.sel_disk];
+        w2k_menu_item(m,ID_DRIVE_LETTERS,"Change Drive Letter and Paths...",NULL,ICO_NONE);
         if (d->rom) { w2k_menu_item(m, ID_EJECT, "&Eject", NULL, ICO_NONE); }
         else {
             w2k_menu_item(m, ID_INIT, "&Initialize Disk...", NULL, ICO_NONE);
@@ -2235,6 +2254,7 @@ static W2kMenu *build_tasks(void)
         return m;
     }
     if (rg && rg->part == -1) {
+        w2k_menu_item(m,ID_DRIVE_LETTERS,"Change Drive Letter and Paths...",NULL,ICO_NONE);
         w2k_menu_item(m, ID_CREATE, rg->inext ? "Create &Logical Drive..." : "&Create Partition...", NULL, ICO_NONE);
         if (extended_of(rg)) w2k_menu_item(m, ID_DELETE, "&Delete Partition...", NULL, ICO_NONE);
         w2k_menu_sep(m);
@@ -2244,6 +2264,7 @@ static W2kMenu *build_tasks(void)
         return m;
     }
     if (rg && rg->part == -2) {
+        w2k_menu_item(m,ID_DRIVE_LETTERS,"Change Drive Letter and Paths...",NULL,ICO_NONE);
         w2k_menu_item(m, ID_EJECT, "&Eject", NULL, ICO_NONE);
         w2k_menu_sep(m);
         w2k_menu_item(m, ID_HELP, "&Help", NULL, ICO_NONE);
@@ -2258,7 +2279,8 @@ static W2kMenu *build_tasks(void)
         w2k_menu_item(m, ID_ACTIVE, "Mark Partition as &Active", NULL, ICO_NONE);
         if (p->active || p->logical) w2k_menu_disable(m);
     }
-    w2k_menu_item(m, ID_MOUNT, mounted ? "&Change Drive Letter and Path..." : "&Change Drive Letter and Path...", NULL, ICO_NONE);
+    w2k_menu_item(m,ID_DRIVE_LETTERS,"Change Drive Letter and Paths...",NULL,ICO_NONE);
+    w2k_menu_item(m, ID_MOUNT, mounted ? "&Unmount..." : "&Mount in Folder...", NULL, ICO_NONE);
     if (!has_fs || (v && v->rom)) w2k_menu_disable(m);
     w2k_menu_item(m, ID_FORMAT, "&Format...", NULL, ICO_NONE);
     if ((p && (p->extended || p->busy || p->protect)) || (v && (v->rom || v->disk < 0)) ||
@@ -2479,6 +2501,7 @@ static void refresh(void)
         snprintf(dsk_seq, sizeof dsk_seq, "%s", disks[app.sel_disk].seq);
     }
     scan();
+    ndisplay_drives=w2k_fs_drives_all(display_drives,64);
     build_regions();
     build_vols();
     app.list->sel = -1;
@@ -2521,13 +2544,15 @@ static unsigned long text_hash(const char *path)
 static void watch_tick(void *u)
 {
     (void)u;
-    static unsigned long parts, mounts;
+    static unsigned long parts, mounts, letters;
     unsigned long p = text_hash("/proc/partitions"), m = text_hash("/proc/self/mountinfo");
-    if (p == parts && m == mounts) return;
+    unsigned long l=w2k_drive_map_stamp();
+    if (p == parts && m == mounts && l == letters) return;
     if (w2k_win_modal_depth() > 0) return;       /* next time, when it has closed */
     int first = !parts && !mounts;
     parts = p;
     mounts = m;
+    letters = l;
     if (!first) refresh();
 }
 

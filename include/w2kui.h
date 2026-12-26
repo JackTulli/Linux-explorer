@@ -478,14 +478,17 @@ void        w2k_combo_set_text(W2kCombo *c, const char *text);
 #define MB_OKCANCEL        0x01
 #define MB_YESNO           0x02
 #define MB_YESNOCANCEL     0x03
+#define MB_CANCELTRYCONTINUE 0x04
 #define MB_ICONINFO        0x10
 #define MB_ICONWARNING     0x20
 #define MB_ICONQUESTION    0x30
 #define MB_ICONERROR       0x40
 
-enum { ID_OK = 1, ID_CANCEL, ID_YES, ID_NO };
+enum { ID_OK = 1, ID_CANCEL, ID_YES, ID_NO, ID_TRYAGAIN, ID_CONTINUE };
 
 int  w2k_msgbox(W2kWin *over, const char *title, const char *text, int flags);
+int  w2k_no_disk_dialog(W2kWin *over, char letter);
+int  w2k_drive_letter_dialog(W2kWin *over, const char *dev, const char *name);
 /* The colour dialog's 48 basic colours as a drop-down at root (rx, ry).
  * Returns 1 and sets r, g, b when one was picked. */
 int  w2k_color_popup(int rx, int ry, int *r, int *g, int *b);

@@ -109,7 +109,7 @@ bin/%: build/apps/%.o $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LIB) $(LDLIBS)
 
 # Every object depends on the public headers; the WM also on its own.
-HDRS := include/w2k.h include/w2kui.h
+HDRS := include/w2k.h include/w2kui.h include/drive_text.h
 $(LIB_OBJ) $(patsubst apps/%.c,build/apps/%.o,$(wildcard apps/*.c)): $(HDRS)
 $(WM_OBJ): $(HDRS) wm/wm.h
 build/lib/icon.o: lib/icon_data.inc
@@ -133,6 +133,14 @@ build/.features: .FORCE
 build/%.o: %.c build/.features
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
+
+.PHONY: check-drivemap
+check-drivemap: build/tests/drivemap_test
+	./build/tests/drivemap_test
+
+build/tests/drivemap_test: tests/drivemap_test.c lib/drivemap.c include/w2k.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/drivemap_test.c lib/drivemap.c
 
 clean:
 	rm -rf build bin

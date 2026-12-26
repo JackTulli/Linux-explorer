@@ -325,7 +325,15 @@ int  w2k_fs_rename_noreplace(const char *from, const char *to);
  * that is not mounted; `ejectable` when it sits on a USB stick, a card or
  * a disc, which Eject can power off or open. */
 typedef struct { char path[512], label[128]; char letter; int optical, removable;
-                 char dev[128]; int mounted, ejectable; } W2kDrive;
+                 char dev[128]; int mounted, ejectable;
+                 char id[512], disk[128]; int kind; } W2kDrive;
+enum { W2K_DRIVE_VOLUME, W2K_DRIVE_FLOPPY, W2K_DRIVE_ZIP };
+int  w2k_drive_map_apply(W2kDrive *out, int n, int max, int include_empty);
+int  w2k_drive_map_set(const char *dev, char letter, char *err, int errn);
+int  w2k_drive_map_available(const char *dev, char letter);
+unsigned long w2k_drive_map_stamp(void);
+const char *w2k_drive_map_error(void);
+int  w2k_drive_same_disk(const char *a, const char *b);
 int  w2k_fs_drives(W2kDrive *out, int max);
 /* The same, then every volume with a file system that could be mounted and
  * is not (from lsblk), lettered on from the mounted ones. */

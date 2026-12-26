@@ -487,6 +487,12 @@ by dropping `<slug>.ico` into `~/.w2k/icons` (`l2kwm --icons` lists the
 slugs). The cursor set in `cursors/` is installed to `~/.w2k/cursors` and
 turned into the `Windows2000` Xcursor theme by `tools/gencursortheme.py`.
 
+Explorer and Disk Management share configurable drive letters, including
+floppy and ZIP drives shown without a medium. Use **Change Drive Letter and
+Paths...** on a drive, or edit `~/.w2k/drives.conf`. The Explorer toolbar's
+**Eject** menu is available inside folders as well. See
+[drive-letter configuration](docs/DRIVE-LETTERS.md) for examples and tests.
+
 ## Layout
 
     include/w2k.h    drawing primitives, system colours, fonts, icons, menus
