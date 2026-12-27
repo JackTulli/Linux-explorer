@@ -278,6 +278,11 @@ enum { TB_BOTTOM, TB_TOP, TB_LEFT, TB_RIGHT };
 extern int  w2k_taskbar_edge;       /* which side of the screen  */
 extern int  w2k_taskbar_rows;       /* 1..4 rows of task buttons */
 extern int  w2k_taskbar_quicklaunch;
+extern int  w2k_taskbar_ql_row;    /* Quick Launch row; -1 means row 0 */
+extern int  w2k_taskbar_ql_offset; /* offset from the reserved Start column */
+extern int  w2k_taskbar_tasks_row;
+extern int  w2k_taskbar_tasks_offset; /* -1 follows Quick Launch automatically */
+extern int  w2k_taskbar_ql_width;  /* logical pixels; 0 fits the icons */
 extern int  w2k_taskbar_labels;     /* Windows 7: never combine, show labels */
 extern int  w2k_taskbar_small;      /* Windows 7: small icons, a 30-row bar   */
 
