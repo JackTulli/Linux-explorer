@@ -134,6 +134,24 @@ build/%.o: %.c build/.features
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
 
+.PHONY: check-taskbar-flow
+check-taskbar-flow: build/tests/taskbar_flow_test
+	./build/tests/taskbar_flow_test
+
+build/tests/taskbar_flow_test: tests/taskbar_flow_test.c wm/taskbar_flow.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $<
+
+build/wm/taskbar.o: wm/taskbar_flow.h
+
+.PHONY: check-taskbar
+check-taskbar: check-taskbar-flow bin/l2kwm build/tests/taskbar_x11_probe
+	python3 tests/taskbar_gui_test.py
+
+build/tests/taskbar_x11_probe: tests/taskbar_x11_probe.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $< -lX11 -lXtst
+
 clean:
 	rm -rf build bin
 	rm -f $(LIB)
