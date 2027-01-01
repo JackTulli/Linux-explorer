@@ -13,8 +13,10 @@ def check_case(scale):
     scheme.write_text(f'Theme=classic\nUiScale={scale}\nTaskbarRows=1\nTaskbarEdge=bottom\nTaskbarQuickLaunch=1\nTaskbarQuickLaunchRow=-1\n')
     readfd,writefd=os.pipe()
     log=open(profile/'server.log','w')
-    server=sp.Popen(['Xvfb','-displayfd',str(writefd),'-screen','0','1000x800x24','-nolisten','tcp'],pass_fds=(writefd,),stdout=log,stderr=log)
-    os.close(writefd);number=os.read(readfd,32).decode().strip();os.close(readfd)
+    # Keep the server running when its last temporary probe disconnects.
+    server=sp.Popen(['Xvfb','-displayfd',str(writefd),'-screen','0','1000x800x24','-nolisten','tcp','-noreset'],pass_fds=(writefd,),stdout=log,stderr=log)
+    os.close(writefd)
+    with os.fdopen(readfd) as ready:number=ready.readline().strip()
     assert number,'Xvfb did not start'
     display=':'+number
     env=os.environ.copy();env.update(DISPLAY=display,W2K_TASKBAR_TEST_DISPLAY=display,HOME=str(profile),XDG_CONFIG_HOME=str(profile/'config'),XDG_CACHE_HOME=str(profile/'cache'),XDG_RUNTIME_DIR=str(profile/'runtime'),W2K_SOUND_PLAYER='/bin/true',W2K_RESTARTED='1',W2K_UI_SCALE=str(scale))
@@ -53,6 +55,40 @@ def check_case(scale):
         clients=sp.Popen([probe,'clients','4',str(profile/'window-ids')],env=env)
         time.sleep(.25)
         x,y,w,h=bar();assert h==px(28),(scale,bar())
+        edge=max(1,scale//100)
+        top=px(6)-2*edge
+        bottom=px(24)+2*edge-1
+        def pixel(lx,py):return run(probe,'pixel',str(px(lx)),str(y+py))
+        def check_task_padding(band_x,row):
+            row_top=px(6+row*28)-2*edge
+            for dx in (0,1,2):
+                colour=pixel(band_x+dx,row_top)
+                assert colour=='d4d0c8',('Task button touches its separator',scale,band_x+dx,row,colour,profile)
+            assert pixel(band_x+5,row_top) in ('ffffff','808080'),'Task button is missing after the separator'
+        assert pixel(26,top)=='ffffff','Start is not raised before opening'
+        mouse(px(25),y+px(15));run(probe,'button','1','click')
+        wait_for(lambda:pixel(26,top)=='808080')
+        if scale==100:run(probe,'snap',str(profile/'start-open.ppm'))
+        assert pixel(26,top+edge)=='404040','Start lacks its inner pressed shadow'
+        assert pixel(26,bottom)=='ffffff','Start lacks its lower pressed highlight'
+        assert pixel(26,bottom-edge)=='d4d0c8','Start lacks its inner lower edge'
+        key('Escape');wait_for(lambda:pixel(26,top)=='ffffff')
+        key('Super_L');wait_for(lambda:pixel(26,top)=='808080')
+        key('Escape');wait_for(lambda:pixel(26,top)=='ffffff')
+        savecheck('Start has a sunken edge while open and returns to raised after Escape')
+        # Font hinting can move the Start column by one logical pixel.
+        # Locate both grips in the rendered bar instead of fixing that column.
+        def grip_band_x(low,high):
+            strokes=((1,'ffffff'),(2,'808080'),(3,'d4d0c8'),(4,'ffffff'),(5,'808080'))
+            for gx in range(low,high):
+                if all(pixel(gx+dx,px(6))==colour for dx,colour in strokes):return gx+7
+            raise AssertionError('No taskbar grip')
+        toolbar_x=grip_band_x(50,70)
+        task_band_x=grip_band_x(145,175)
+        grip_x=toolbar_x-5
+        # The task-band grip stays draggable; its trailing padding is empty.
+        check_task_padding(task_band_x,0)
+        savecheck('task buttons leave padding after the second Quick Launch separator')
         before=scheme.read_bytes()
         mouse(850,y+1);run(probe,'button','1','down');time.sleep(.05)
         mouse(850,y+1-px(28));time.sleep(.15)
@@ -65,21 +101,24 @@ def check_case(scale):
         x,y,w,h=bar()
         ids=(profile/'window-ids').read_text().splitlines()
         # The second grip belongs to the task band, not Quick Launch.
-        drag(px(162),y+px(12),px(162),y+px(40))
+        drag(px(task_band_x-4),y+px(12),px(task_band_x-4),y+px(40))
         assert config()['TaskbarTasksRow']=='1',config()
         assert config()['TaskbarQuickLaunchRow']=='-1',config()
+        check_task_padding(toolbar_x,1)
         mouse(px(77),y+px(40));run(probe,'button','1','click')
         wait_for(lambda:run(probe,'active')==ids[0])
         savecheck('right-hand grip moves the task band to row two, including its click targets')
         # Add a third row and move the same band there.
         drag(850,y+1,850,y+1-px(28));x,y,w,h=bar()
-        drag(px(62),y+px(40),px(62),y+px(68))
+        drag(px(grip_x),y+px(40),px(grip_x),y+px(68))
         assert config()['TaskbarTasksRow']=='2',config()
+        check_task_padding(toolbar_x,2)
         savecheck('task band can start in an arbitrary available row')
         # Move the program band before Quick Launch in row zero.
-        drag(px(62),y+px(68),px(62),y+px(12))
+        drag(px(grip_x),y+px(68),px(grip_x),y+px(12))
         assert config()['TaskbarTasksRow']=='0' and config()['TaskbarTasksOffset']=='0',config()
         assert int(config()['TaskbarQuickLaunchOffset'])>0,config()
+        check_task_padding(toolbar_x,0)
         run(probe,'focus',ids[3]);time.sleep(.1)
         mouse(px(77),y+px(12));run(probe,'button','1','click')
         wait_for(lambda:run(probe,'active')==ids[0])
@@ -87,14 +126,14 @@ def check_case(scale):
             assert run(probe,'pixel',str(px(10)),str(y+px(row*28+12)))=='d4d0c8'
         savecheck('tasks can precede Quick Launch; the full Start column stays empty')
         # Move Quick Launch back before the task band, independently.
-        qx=67+int(config()['TaskbarQuickLaunchOffset'])
-        drag(px(qx-4),y+px(12),px(62),y+px(12))
+        qx=toolbar_x+int(config()['TaskbarQuickLaunchOffset'])
+        drag(px(qx-4),y+px(12),px(grip_x),y+px(12))
         assert config()['TaskbarQuickLaunchOffset']=='0',config()
         assert int(config()['TaskbarTasksOffset'])>0,config()
         assert not marker.exists(),'Moving a band launched a shortcut'
         savecheck('Quick Launch can be moved before the task band without launching an icon')
         # Move Quick Launch down; the program band stays in its own row.
-        drag(px(62),y+px(12),px(62),y+px(40))
+        drag(px(grip_x),y+px(12),px(grip_x),y+px(40))
         assert config()['TaskbarQuickLaunchRow']=='1' and config()['TaskbarTasksRow']=='0'
         target=None
         for line in run(probe,'list').splitlines():
@@ -106,8 +145,8 @@ def check_case(scale):
         mouse(px(100),y+px(40));run(probe,'button','1','click');wait_for(marker.exists);marker.unlink()
         savecheck('independent Quick Launch movement, click targets and XDND row boundaries')
         # Put both bands back into row zero and move the task start left.
-        drag(px(62),y+px(40),px(62),y+px(12))
-        taskx=67+int(config()['TaskbarTasksOffset'])
+        drag(px(grip_x),y+px(40),px(grip_x),y+px(12))
+        taskx=toolbar_x+int(config()['TaskbarTasksOffset'])
         drag(px(taskx-4),y+px(12),px(98),y+px(12))
         assert config().get('TaskbarQuickLaunchWidth','0')=='0',config()
         assert config()['TaskbarTasksRow']=='0'

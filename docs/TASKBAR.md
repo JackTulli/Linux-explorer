@@ -4,6 +4,9 @@ Quick Launch and running programs are independently movable bands. Each has a
 grip immediately before its contents. Drag either grip to another available
 row or horizontally to put that band before or after the other one.
 
+The classic Start button has a sunken edge while its menu is open. Task
+buttons have three logical pixels of padding after their band grip.
+
 The grip beside the program buttons moves the entire program area. Its
 horizontal position also determines the space available to Quick Launch when
 the two bands share a row. A `>>` button provides access to Quick Launch icons
@@ -55,3 +58,5 @@ at 100%, 150% and 200% UI scale. They exercise both band grips, window activatio
 after moving the program area, both band orders, clicks and XDND targets in the
 correct Quick Launch row, overflow access, Escape, all four screen edges,
 vertical resizing and persistence across a WM restart.
+They also check the classic Start button's pressed edges, mouse and keyboard
+opening, Escape, and the padding between the task-band grip and its buttons.

@@ -19,6 +19,7 @@
 #define BTN_H        (w2k_theme == THEME_CLASSIC ? 22 : w2k_theme_task_h(w2k_theme))
 #define START_GAP     4
 #define GRIP_W        7
+#define TASK_GRIP_PAD 3
 /* Windows 7's buttons: 60 wide for a 32-pixel icon, 44 for a 16-pixel one. */
 #define W7_BTN_W     (w2k_taskbar_small ? 44 : 60)
 /* Windows 7 Basic and Aero share the bar's layout; Aero paints it in glass. */
@@ -555,7 +556,7 @@ static void layout(void)
         if(task_band_row==qrow) {
             if(tasks_first) {
                 /* A band dropped before Quick Launch pushes the latter right. */
-                int minimum=task_x+TASK_MINW+GRIP_W+START_GAP;
+                int minimum=task_x+TASK_GRIP_PAD+TASK_MINW+GRIP_W+START_GAP;
                 if(ql_x<minimum) ql_x=right-desired;
                 if(ql_x<minimum) ql_x=minimum;
                 if(ql_x>right-16) ql_x=right-16;
@@ -609,7 +610,7 @@ static void layout(void)
     int left[4]={0},right[4]={0};
     for(int row=task_band_row;row<rows;row++) {
         if(!seven && NQL && row==qrow && row!=task_band_row) continue;
-        left[row]=row==task_band_row?task_x:band_base;
+        left[row]=row==task_band_row?task_x+(seven?0:TASK_GRIP_PAD):band_base;
         right[row]=band_right;
         if(!seven && tasks_first && row==qrow) right[row]=ql_grip.x-START_GAP;
     }
@@ -731,7 +732,12 @@ static void taskbar_draw(Pixmap pm, int h)
         else
             w2k_skin_draw(pm, skin, sx0, sy, 0, state * sh, sw, sh);
     } else {
-        w2k_button(pm, TB_PAD, by, start_w, BTN_H, start_pressed);
+        if (w2k_theme == THEME_CLASSIC && start_pressed) {
+            w2k_fill(pm, TB_PAD, by, start_w, BTN_H, C_FACE);
+            w2k_edge(pm, TB_PAD, by, start_w, BTN_H, EDGE_SUNKEN, BF_RECT);
+        } else {
+            w2k_button(pm, TB_PAD, by, start_w, BTN_H, start_pressed);
+        }
         int o = start_pressed ? 1 : 0;
         w2k_icon_draw(pm, TB_PAD + 3 + o, by + (BTN_H - 16) / 2 + o,
                       ICO_STARTFLAG);
@@ -1655,7 +1661,7 @@ static void bar_drag_update(int x,int y)
             if(NQL && row==qr) {
                 if(band_base+offset<=bar_drag.qlx+GRIP_W) {
                     w2k_taskbar_ql_offset=clamp_value(band_right-bar_drag.band-band_base,
-                                                    offset+TASK_MINW+GRIP_W,8192);
+                                                    offset+TASK_GRIP_PAD+TASK_MINW+GRIP_W,8192);
                 } else if(bar_drag.taskx<bar_drag.qlx && band_base+offset>bar_drag.qlx) {
                     w2k_taskbar_ql_offset=0;
                 }
