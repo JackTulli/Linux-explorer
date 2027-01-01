@@ -6,6 +6,7 @@
  * synchronise and no IPC to pay for. */
 #include "wm.h"
 #include "w2kui.h"
+#include "taskbar_flow.h"
 #include <X11/extensions/shape.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 #define BTN_H        (w2k_theme == THEME_CLASSIC ? 22 : w2k_theme_task_h(w2k_theme))
 #define START_GAP     4
 #define GRIP_W        7
+#define TASK_GRIP_PAD 3
 /* Windows 7's buttons: 60 wide for a 32-pixel icon, 44 for a 16-pixel one. */
 #define W7_BTN_W     (w2k_taskbar_small ? 44 : 60)
 /* Windows 7 Basic and Aero share the bar's layout; Aero paints it in glass. */
@@ -228,6 +230,8 @@ static struct { Client *c; int x, y, w, h, row; } tasks[64];
 static int ntasks;
 static int start_w, ql_x, task_x, task_w, tray_x, tray_w;
 static int vol_x, notify_x, notify_w;      /* speaker and docked icons */
+static int ql_shown, ql_band_width, task_band_row, band_base, band_right;
+static W2kRect ql_grip, task_grip, ql_more;
 static int ql_y, task_y, tray_y, vol_y, notify_y;  /* the same, down a column */
 
 Window taskbar_window(void) { return tb; }
@@ -265,8 +269,15 @@ static int quicklaunch_hit(int x, int y)
 {
     if (!NQL) return 0;
     if (vertical())
-        return y >= ql_y && y < ql_y + NQL * QL_BTN;
-    return x >= ql_x && x < ql_x + NQL * QL_BTN;
+        return x>=TB_PAD && x<TB_PAD+start_w && y>=ql_y && y<ql_y+NQL*QL_BTN;
+    return y>=ql_y && y<ql_y+BTN_H && x>=ql_x && x<ql_x+ql_band_width;
+}
+static int quicklaunch_item_hit(int i,int x,int y)
+{
+    if(i<0 || i>=ql_shown) return 0;
+    if(vertical()) return x>=TB_PAD && x<TB_PAD+start_w &&
+        y>=ql_y+i*QL_BTN && y<ql_y+(i+1)*QL_BTN;
+    return y>=ql_y && y<ql_y+BTN_H && x>=ql_x+i*QL_BTN && x<ql_x+(i+1)*QL_BTN;
 }
 
 /* The command that opens a dropped file: a program runs, quoted, since
@@ -414,6 +425,8 @@ static int vertical(void)
 static void layout_vertical(void)
 {
     ql_build();
+    ql_shown=NQL; ql_band_width=0;
+    ql_grip=task_grip=ql_more=(W2kRect){0};
     start_w = tb_w - 2 * TB_PAD;
 
     update_clock();
@@ -517,6 +530,53 @@ static void layout(void)
      * two or more rows, they hung out of the well's bottom edge. */
     tray_layout(notify_x, BTN_TOP + (BTN_H - 16) / 2 + (seven ? 1 : 0), 16);
 
+    int rows=w2k_taskbar_rows;
+    int qrow=w2k_taskbar_ql_row<0?0:w2k_taskbar_ql_row;
+    if(qrow>=rows) qrow=rows-1;
+    task_band_row=w2k_taskbar_tasks_row;
+    if(task_band_row>=rows) task_band_row=rows-1;
+    band_base=seven?61:TB_PAD+start_w+START_GAP+GRIP_W;
+    band_right=notify_x-START_GAP;
+    if(band_right<band_base+40) band_right=band_base+40;
+    int desired=w2k_taskbar_ql_width?w2k_taskbar_ql_width:NQL*QL_BTN;
+    if(desired<16) desired=16;
+    ql_x=band_base+w2k_taskbar_ql_offset;
+    if(ql_x>band_right-16) ql_x=band_right-16;
+    if(task_band_row==qrow && NQL)
+        task_x=w2k_taskbar_tasks_offset<0?ql_x+desired+GRIP_W+START_GAP:band_base+w2k_taskbar_tasks_offset;
+    else task_x=band_base+(w2k_taskbar_tasks_offset<0?0:w2k_taskbar_tasks_offset);
+    if(task_x>band_right-24) task_x=band_right-24;
+    if(seven) {qrow=task_band_row=0;ql_x=61;task_x=ql_x+NQL*QL_BTN;}
+    ql_y=seven?0:BTN_TOP+qrow*TASKBAR_ROW;
+    ql_band_width=NQL*QL_BTN;ql_shown=NQL;
+    ql_grip=task_grip=ql_more=(W2kRect){0};
+    int tasks_first=NQL && task_band_row==qrow && task_x<=ql_x;
+    if(!seven && NQL) {
+        int right=band_right;
+        if(task_band_row==qrow) {
+            if(tasks_first) {
+                /* A band dropped before Quick Launch pushes the latter right. */
+                int minimum=task_x+TASK_GRIP_PAD+TASK_MINW+GRIP_W+START_GAP;
+                if(ql_x<minimum) ql_x=right-desired;
+                if(ql_x<minimum) ql_x=minimum;
+                if(ql_x>right-16) ql_x=right-16;
+            } else {
+                int minimum=ql_x+16+GRIP_W+START_GAP;
+                if(task_x<minimum) task_x=minimum;
+                right=task_x-GRIP_W-START_GAP;
+            }
+        }
+        ql_band_width=right-ql_x;
+        if(task_band_row!=qrow && ql_band_width>desired) ql_band_width=desired;
+        if(ql_band_width<16) ql_band_width=16;
+        if(ql_band_width<NQL*QL_BTN) {
+            ql_shown=(ql_band_width-16)/QL_BTN;
+            ql_more=(W2kRect){ql_x+ql_band_width-16,ql_y,16,BTN_H};
+        }
+        ql_grip=(W2kRect){ql_x-GRIP_W,ql_y,GRIP_W,BTN_H};
+    }
+    if(!seven) task_grip=(W2kRect){task_x-GRIP_W,BTN_TOP+task_band_row*TASKBAR_ROW,GRIP_W,BTN_H};
+
     ntasks = 0;
     for (Client *c = clients; c && ntasks < 64; c = c->next)
         if (!c->skip_taskbar) tasks[ntasks++].c = c;
@@ -543,32 +603,27 @@ static void layout(void)
     }
     drag_refind();
 
-    /* Task buttons fill the strip between Quick Launch and the tray, and
-     * wrap onto further rows when the bar is more than one row tall --
-     * which is what dragging the top edge of the Windows taskbar does. */
-    int rows = w2k_taskbar_rows;
-    int gap = seven ? 0 : w2k_theme == THEME_VISTA ? 4 : TASK_GAP;   /* Vista: measured */
-    int avail = notify_x - task_x - gap;
-    if (avail < 0) avail = 0;
-    int per_row = ntasks ? (ntasks + rows - 1) / rows : 0;
-    if (per_row < 1) per_row = 1;
-
-    if (ntasks > 0) {
-        task_w = (avail - (per_row - 1) * gap) / per_row;
-        /* Windows 7 combines to an icon-wide button unless told to show
-         * labels, when its buttons are as wide as XP's. */
-        int maxw = seven && !w2k_taskbar_labels ? W7_BTN_W : TASK_MAXW;
-        if (task_w > maxw) task_w = maxw;
-        if (task_w < TASK_MINW) task_w = TASK_MINW;
-    } else task_w = 0;
-
-    for (int i = 0; i < ntasks; i++) {
-        tasks[i].x = task_x + (i % per_row) * (task_w + gap);
-        tasks[i].row = i / per_row;
-        tasks[i].w = task_w;
-        tasks[i].y = BTN_TOP + tasks[i].row * TASKBAR_ROW;
-        tasks[i].h = BTN_H;
+    /* The Start column stays reserved at every height. Fill rows in order
+     * at normal button width, shrinking only after their total capacity fills. */
+    int gap=seven?0:w2k_theme==THEME_VISTA?4:TASK_GAP;
+    int normal=seven && !w2k_taskbar_labels?W7_BTN_W:TASK_MAXW;
+    int left[4]={0},right[4]={0};
+    for(int row=task_band_row;row<rows;row++) {
+        if(!seven && NQL && row==qrow && row!=task_band_row) continue;
+        left[row]=row==task_band_row?task_x+(seven?0:TASK_GRIP_PAD):band_base;
+        right[row]=band_right;
+        if(!seven && tasks_first && row==qrow) right[row]=ql_grip.x-START_GAP;
     }
+    TaskbarFlow slots[64];
+    int shown=taskbar_flow(rows,left,right,ntasks,normal,gap,slots);
+    for(int i=0;i<ntasks;i++) {
+        if(i>=shown) {tasks[i].x=tasks[i].y=tasks[i].w=tasks[i].h=0;continue;}
+        tasks[i].x=slots[i].x;tasks[i].row=slots[i].row;
+        tasks[i].w=slots[i].w;tasks[i].h=BTN_H;
+        tasks[i].y=BTN_TOP+slots[i].row*TASKBAR_ROW;
+    }
+    task_w=shown?slots[0].w:0;
+
 }
 
 /* The two-line vertical gripper that separates taskbar sections. */
@@ -603,7 +658,7 @@ static int battery_hit(int x, int y)
 {
     if (!bat.present) return 0;
     return vertical() ? (y >= bat_y - 2 && y < bat_y + 18)
-                      : (x >= bat_x - 2 && x < bat_x + 18);
+                      : (x >= bat_x - 2 && x < bat_x + 18 && y>=BTN_TOP && y<BTN_TOP+BTN_H);
 }
 
 static void draw_grip(Drawable d, int x, int y, int h)
@@ -677,7 +732,12 @@ static void taskbar_draw(Pixmap pm, int h)
         else
             w2k_skin_draw(pm, skin, sx0, sy, 0, state * sh, sw, sh);
     } else {
-        w2k_button(pm, TB_PAD, by, start_w, BTN_H, start_pressed);
+        if (w2k_theme == THEME_CLASSIC && start_pressed) {
+            w2k_fill(pm, TB_PAD, by, start_w, BTN_H, C_FACE);
+            w2k_edge(pm, TB_PAD, by, start_w, BTN_H, EDGE_SUNKEN, BF_RECT);
+        } else {
+            w2k_button(pm, TB_PAD, by, start_w, BTN_H, start_pressed);
+        }
         int o = start_pressed ? 1 : 0;
         w2k_icon_draw(pm, TB_PAD + 3 + o, by + (BTN_H - 16) / 2 + o,
                       ICO_STARTFLAG);
@@ -685,11 +745,11 @@ static void taskbar_draw(Pixmap pm, int h)
                           by + (BTN_H - w2k_font_height(F_UI_BOLD)) / 2 + o,
                           "Start", C_TEXT, 0);
     }
-    if (!vert && w2k_theme == THEME_CLASSIC)
-        draw_grip(pm, TB_PAD + start_w + 1, by + 2, BTN_H - 4);
+    if (!vert && !seven_bar() && NQL)
+        draw_grip(pm, ql_grip.x, ql_grip.y+2, BTN_H-4);
 
     /* --- Quick Launch ------------------------------------------------ */
-    for (int i = 0; i < NQL; i++) {
+    for (int i = 0; i < ql_shown; i++) {
         if (vert)
             w2k_icon_draw(pm, TB_PAD + (start_w - 16) / 2,
                           ql_y + i * QL_BTN + (QL_BTN - 16) / 2, ql[i].icon);
@@ -708,10 +768,15 @@ static void taskbar_draw(Pixmap pm, int h)
         }
         else
             w2k_icon_draw(pm, ql_x + i * QL_BTN + (QL_BTN - 16) / 2,
-                          by + (BTN_H - 16) / 2, ql[i].icon);
+                          ql_y + (BTN_H - 16) / 2, ql[i].icon);
     }
-    if (!vert && w2k_theme == THEME_CLASSIC)
-        draw_grip(pm, task_x - GRIP_W + 1, by + 2, BTN_H - 4);
+    if (!vert && !seven_bar()) {
+        draw_grip(pm,task_grip.x,task_grip.y+2,BTN_H-4);
+        if(ql_more.w) {
+            w2k_button(pm,ql_more.x,ql_more.y,ql_more.w,ql_more.h,0);
+            w2k_text(pm,F_UI,ql_more.x+2,ql_more.y+(ql_more.h-w2k_font_height(F_UI))/2,">>",C_TEXT);
+        }
+    }
 
     /* --- Task buttons ------------------------------------------------ */
     for (int i = 0; i < ntasks; i++) {
@@ -719,6 +784,8 @@ static void taskbar_draw(Pixmap pm, int h)
         int x = tasks[i].x, w = tasks[i].w;
         int by = tasks[i].y, bh = tasks[i].h;   /* a column's buttons differ */
         int active = (c == focused && !c->minimized);
+        if(w<8) {if(w>0) w2k_fill(pm,x,by,w,bh,active?C_SHADOW:C_LIGHT);continue;}
+
 
         if (w2k_theme != THEME_CLASSIC) {
             /* Luna's task buttons are rounded gradients, and the label on
@@ -1283,7 +1350,8 @@ enum { TM_RESTORE = 1, TM_MOVE, TM_SIZE, TM_MIN, TM_MAX, TM_CLOSE,
        QL_UNPIN = 40, QL_OPEN, QL_RENAME, QL_ICON,
        TB_EDGE_BOTTOM = 50, TB_EDGE_TOP, TB_EDGE_LEFT, TB_EDGE_RIGHT,
        TB_ROWS1 = 60, TB_ROWS2, TB_ROWS3, TB_ROWS4,
-       TB_TB_QUICKLAUNCH = 70, TB_TB_DESKTOP, TB_TB_ADDRESS };
+       TB_TB_QUICKLAUNCH = 70, TB_TB_DESKTOP, TB_TB_ADDRESS,
+       TB_QL_INLINE=80, TB_QL_TOP, TB_QL_BOTTOM };
 
 static void task_context_menu(Client *c, int x, int y)
 {
@@ -1425,6 +1493,16 @@ static void taskbar_context_menu(int x, int y)
     w2k_menu_item(bars, TB_TB_ADDRESS, "&Address", NULL, ICO_NONE);
     w2k_menu_disable(bars);
     w2k_menu_sub(m, "Tool&bars", ICO_NONE, bars);
+    W2kMenu *qlpos=w2k_menu_new();
+    w2k_menu_item(qlpos,TB_QL_INLINE,"&Same row as task buttons",NULL,ICO_NONE);
+    w2k_menu_radio(qlpos,w2k_taskbar_ql_row<0);
+    w2k_menu_item(qlpos,TB_QL_TOP,"&Top row",NULL,ICO_NONE);
+    w2k_menu_radio(qlpos,w2k_taskbar_ql_row==0);
+    w2k_menu_item(qlpos,TB_QL_BOTTOM,"&Bottom row",NULL,ICO_NONE);
+    w2k_menu_radio(qlpos,w2k_taskbar_ql_row>0);
+    w2k_menu_sub(m,"Quick Launch &position",ICO_NONE,qlpos);
+    if(vertical() || seven_bar() || !w2k_taskbar_quicklaunch) w2k_menu_disable(m);
+
 
     /* Which edge, and how tall. Windows does both by dragging; a menu is
      * how you do it when the bar is locked, and is easier to hit. */
@@ -1464,6 +1542,12 @@ static void taskbar_context_menu(int x, int y)
     } else if (id == TB_TB_QUICKLAUNCH) {
         w2k_taskbar_quicklaunch = !w2k_taskbar_quicklaunch;
         taskbar_relayout();
+    } else if(id>=TB_QL_INLINE && id<=TB_QL_BOTTOM) {
+        if(id!=TB_QL_INLINE && w2k_taskbar_rows<2) w2k_taskbar_rows=2;
+        w2k_taskbar_ql_row=id==TB_QL_INLINE?w2k_taskbar_tasks_row:id==TB_QL_TOP?0:w2k_taskbar_rows-1;
+        w2k_taskbar_ql_offset=0;
+        if(id==TB_QL_INLINE) w2k_taskbar_tasks_offset=-1;
+        taskbar_relayout();
     } else if (id) arrange(id);
 }
 
@@ -1502,9 +1586,139 @@ static void hover_clear(void)
     tip_kind = 0;
 }
 
+enum { BAR_DRAG_NONE, BAR_DRAG_MOVE, BAR_DRAG_SIZE, BAR_DRAG_QL, BAR_DRAG_TASKS };
+static struct {
+    int mode,started,x,y,edge,rows,qlrow,width,band,qlx,taskx,qoffset,trow,toffset;
+} bar_drag;
+
+static int clamp_value(int value,int low,int high)
+{ return value<low?low:value>high?high:value; }
+static int bar_resize_hit(int x,int y)
+{
+    switch(w2k_taskbar_edge) {
+    case TB_TOP: return y>=tb_h-3;
+    case TB_LEFT: return x>=tb_w-3;
+    case TB_RIGHT: return x<3;
+    default: return y<3;
+    }
+}
+static void bar_cursor(int mode)
+{
+    Cursor cursor=mode==BAR_DRAG_SIZE?(vertical()?w2k.cur_size_we:w2k.cur_size_ns):
+        (mode==BAR_DRAG_TASKS || mode==BAR_DRAG_QL)?w2k.cur_move:w2k.cur_arrow;
+    XDefineCursor(w2k.dpy,tb,cursor);
+}
+static void bar_drag_begin(int mode,const XButtonEvent *event)
+{
+    Cursor cursor=mode==BAR_DRAG_SIZE?(vertical()?w2k.cur_size_we:w2k.cur_size_ns):
+        w2k.cur_move;
+    if(XGrabPointer(w2k.dpy,w2k.root,False,PointerMotionMask|ButtonReleaseMask|ButtonPressMask,
+        GrabModeAsync,GrabModeAsync,None,cursor,CurrentTime)!=GrabSuccess) return;
+    if(XGrabKeyboard(w2k.dpy,w2k.root,False,GrabModeAsync,GrabModeAsync,CurrentTime)!=GrabSuccess) {
+        XUngrabPointer(w2k.dpy,CurrentTime);return;
+    }
+    bar_drag.mode=mode;bar_drag.started=0;
+    bar_drag.x=event->x_root;bar_drag.y=event->y_root;
+    bar_drag.edge=w2k_taskbar_edge;bar_drag.rows=w2k_taskbar_rows;
+    bar_drag.qlrow=w2k_taskbar_ql_row;bar_drag.width=w2k_taskbar_ql_width;
+    bar_drag.band=ql_band_width;bar_drag.qlx=ql_x;bar_drag.taskx=task_x;
+    bar_drag.qoffset=w2k_taskbar_ql_offset;bar_drag.trow=w2k_taskbar_tasks_row;
+    bar_drag.toffset=w2k_taskbar_tasks_offset;
+    tb_holding++;hover_clear();drag_task=-1;
+}
+static void bar_drag_update(int x,int y)
+{
+    int dx=w2k_lp(x-bar_drag.x),dy=w2k_lp(y-bar_drag.y);
+    if(!bar_drag.started && abs(dx)<4 && abs(dy)<4) return;
+    bar_drag.started=1;
+    int edge=w2k_taskbar_edge,rows=w2k_taskbar_rows;
+    int qrow=w2k_taskbar_ql_row,width=w2k_taskbar_ql_width;
+    int qoffset=w2k_taskbar_ql_offset,trow=w2k_taskbar_tasks_row,toffset=w2k_taskbar_tasks_offset;
+    if(bar_drag.mode==BAR_DRAG_MOVE) {
+        const W2kMonitor *m=w2k_monitor_primary();
+        int distances[4]={abs(y-(m->y+m->h-1)),abs(y-m->y),abs(x-m->x),abs(x-(m->x+m->w-1))};
+        int best=0;
+        for(int i=1;i<4;i++) if(distances[i]<distances[best]) best=i;
+        w2k_taskbar_edge=best;
+    } else if(bar_drag.mode==BAR_DRAG_SIZE) {
+        int side=bar_drag.edge==TB_LEFT || bar_drag.edge==TB_RIGHT;
+        int delta=bar_drag.edge==TB_BOTTOM?-dy:bar_drag.edge==TB_TOP?dy:bar_drag.edge==TB_LEFT?dx:-dx;
+        int step=side?24:TASKBAR_ROW;
+        int change=(delta+(delta<0?-step/2:step/2))/step;
+        w2k_taskbar_rows=clamp_value(bar_drag.rows+change,1,4);
+    } else if(bar_drag.mode==BAR_DRAG_TASKS || bar_drag.mode==BAR_DRAG_QL) {
+        if(bar_drag.rows==1 && abs(dy)>=TASKBAR_ROW/2) w2k_taskbar_rows=2;
+        int bx,by,bw,bh;taskbar_geometry(&bx,&by,&bw,&bh);
+        int row=clamp_value(w2k_lp(y-by)/TASKBAR_ROW,0,w2k_taskbar_rows-1);
+        int offset=clamp_value((bar_drag.mode==BAR_DRAG_TASKS?bar_drag.taskx:bar_drag.qlx)+dx-band_base,
+                               0,band_right-band_base-24);
+        if(abs(dy)>=TASKBAR_ROW/3 && abs(dx)<TASKBAR_ROW/2) offset=0;
+        if(bar_drag.mode==BAR_DRAG_TASKS) {
+            w2k_taskbar_tasks_row=row;w2k_taskbar_tasks_offset=offset;
+            /* Crossing the other handle changes the order of the two bands. */
+            int qr=w2k_taskbar_ql_row<0?0:w2k_taskbar_ql_row;
+            if(qr>=w2k_taskbar_rows) qr=w2k_taskbar_rows-1;
+            if(NQL && row==qr) {
+                if(band_base+offset<=bar_drag.qlx+GRIP_W) {
+                    w2k_taskbar_ql_offset=clamp_value(band_right-bar_drag.band-band_base,
+                                                    offset+TASK_GRIP_PAD+TASK_MINW+GRIP_W,8192);
+                } else if(bar_drag.taskx<bar_drag.qlx && band_base+offset>bar_drag.qlx) {
+                    w2k_taskbar_ql_offset=0;
+                }
+            }
+        } else {
+            w2k_taskbar_ql_row=row;w2k_taskbar_ql_offset=offset;
+            int tr=w2k_taskbar_tasks_row;
+            if(tr>=w2k_taskbar_rows) tr=w2k_taskbar_rows-1;
+            if(row==tr && band_base+offset<=bar_drag.taskx) {
+                w2k_taskbar_tasks_offset=offset+bar_drag.band+GRIP_W+START_GAP;
+            }
+        }
+    }
+    if(edge!=w2k_taskbar_edge || rows!=w2k_taskbar_rows || qrow!=w2k_taskbar_ql_row || width!=w2k_taskbar_ql_width ||
+       qoffset!=w2k_taskbar_ql_offset || trow!=w2k_taskbar_tasks_row || toffset!=w2k_taskbar_tasks_offset) {
+        taskbar_init();wm_update_workarea();
+        for(Client *c=clients;c;c=c->next) if(c->maximized) client_refit_maximized(c);
+    }
+}
+static int bar_drag_event(XEvent *event)
+{
+    if(!bar_drag.mode) return 0;
+    int finish=0,cancel=0;
+    if(event->type==MotionNotify) {
+        bar_drag_update(event->xmotion.x_root,event->xmotion.y_root);return 1;
+    }
+    if(event->type==ButtonRelease && event->xbutton.button==Button1) {
+        bar_drag_update(event->xbutton.x_root,event->xbutton.y_root);finish=1;
+    } else if(event->type==KeyPress) {
+        if(XLookupKeysym(&event->xkey,0)==XK_Escape) finish=cancel=1;
+        else return 1;
+    } else if(event->type==ButtonPress || event->type==KeyRelease) return 1;
+    if(!finish) return 0;
+    if(cancel) {
+        w2k_taskbar_edge=bar_drag.edge;w2k_taskbar_rows=bar_drag.rows;
+        w2k_taskbar_ql_row=bar_drag.qlrow;w2k_taskbar_ql_width=bar_drag.width;
+        w2k_taskbar_ql_offset=bar_drag.qoffset;w2k_taskbar_tasks_row=bar_drag.trow;
+        w2k_taskbar_tasks_offset=bar_drag.toffset;
+        taskbar_init();wm_update_workarea();
+        for(Client *c=clients;c;c=c->next) if(c->maximized) client_refit_maximized(c);
+    }
+    int changed=bar_drag.edge!=w2k_taskbar_edge || bar_drag.rows!=w2k_taskbar_rows ||
+        bar_drag.qlrow!=w2k_taskbar_ql_row || bar_drag.width!=w2k_taskbar_ql_width ||
+        bar_drag.qoffset!=w2k_taskbar_ql_offset || bar_drag.trow!=w2k_taskbar_tasks_row ||
+        bar_drag.toffset!=w2k_taskbar_tasks_offset;
+    bar_drag.mode=BAR_DRAG_NONE;
+    XUngrabPointer(w2k.dpy,CurrentTime);XUngrabKeyboard(w2k.dpy,CurrentTime);
+    if(tb_holding) tb_holding--;
+    bar_cursor(BAR_DRAG_NONE);
+    if(changed && !cancel) taskbar_relayout();
+    autohide_settle();return 1;
+}
+
 int taskbar_event(XEvent *e)
 {
     if (!tb) return 0;
+    if(bar_drag_event(e)) return 1;
     if (w2k_tooltip_event(e)) return 1;
 
     /* Positions on the bar arrive in screen pixels; the layout is logical.
@@ -1536,6 +1750,15 @@ int taskbar_event(XEvent *e)
         } else return 1;
     }
 
+    if(e->type==MotionNotify && e->xmotion.window==tb && drag_task<0) {
+        int x=e->xmotion.x,y=e->xmotion.y;
+        int mode=bar_resize_hit(x,y)?BAR_DRAG_SIZE:
+            !vertical() && ql_grip.w && w2k_rect_hit(&ql_grip,x,y)?BAR_DRAG_QL:
+            !vertical() && task_grip.w && w2k_rect_hit(&task_grip,x,y)?BAR_DRAG_TASKS:BAR_DRAG_NONE;
+        bar_cursor(mode);
+        if(mode) {hover_clear();return 1;}
+    }
+
     /* The battery's tooltip is what is left in it, as in Windows. */
     if (e->type == MotionNotify && e->xmotion.window == tb && drag_task < 0 &&
         battery_hit(e->xmotion.x, e->xmotion.y)) {
@@ -1552,7 +1775,8 @@ int taskbar_event(XEvent *e)
     /* The clock's tooltip is the full date, as in Windows. */
     if (e->type == MotionNotify && e->xmotion.window == tb &&
         w2k_taskbar_showclock && drag_task < 0 &&
-        (vertical() ? e->xmotion.y >= tray_y : e->xmotion.x >= tray_x)) {
+        (vertical() ? e->xmotion.y >= tray_y : (e->xmotion.x>=tray_x &&
+         e->xmotion.y>=BTN_TOP && e->xmotion.y<BTN_TOP+BTN_H))) {
         if (hover_task >= 0) hover_clear();      /* off a button, on to the clock */
         if (!tip_up || tip_kind != 1) {
             time_t t = time(NULL);
@@ -1608,7 +1832,7 @@ int taskbar_event(XEvent *e)
         int oq = -1;
         if (seven_bar() && !vertical())
             for (int i = 0; i < NQL; i++)
-                if (mx >= ql_x + i * QL_BTN && mx < ql_x + (i + 1) * QL_BTN) oq = i;
+                if (quicklaunch_item_hit(i,mx,my)) oq = i;
         if (oq != hover_ql) { hover_ql = oq; taskbar_paint(); }
         return 1;
     }
@@ -1646,10 +1870,16 @@ int taskbar_event(XEvent *e)
 
     int x = e->xbutton.x, y = e->xbutton.y;
     int by = BTN_TOP;
+    if(e->xbutton.button==Button1) {
+        int mode=bar_resize_hit(x,y)?BAR_DRAG_SIZE:
+            !vertical() && ql_grip.w && w2k_rect_hit(&ql_grip,x,y)?BAR_DRAG_QL:
+            !vertical() && task_grip.w && w2k_rect_hit(&task_grip,x,y)?BAR_DRAG_TASKS:BAR_DRAG_NONE;
+        if(mode) {bar_drag_begin(mode,&e->xbutton);return 1;}
+    }
 
     if (e->xbutton.button == Button3) {
         if (vertical() ? (y >= vol_y - 2 && y < vol_y + 18)
-                       : (x >= vol_x - 2 && x < vol_x + 18)) {
+                       : (x >= vol_x - 2 && x < vol_x + 18 && y>=BTN_TOP && y<BTN_TOP+BTN_H)) {
             W2kMenu *m = w2k_menu_new();
             w2k_menu_item(m, 1, volume_is_muted() ? "&Unmute" : "&Mute",
                           NULL, ICO_NONE);
@@ -1673,12 +1903,8 @@ int taskbar_event(XEvent *e)
             wm_startmenu_dialog();
             return 1;
         }
-        for (int i = 0; i < NQL; i++) {
-            if (!ql[i].cmd[0]) continue;         /* Show Desktop has no menu */
-            int qx = vertical() ? TB_PAD : ql_x + i * QL_BTN;
-            int qy = vertical() ? ql_y + i * QL_BTN : 0;
-            if (vertical()) { if (y < qy || y >= qy + QL_BTN) continue; }
-            else if (x < qx || x >= qx + QL_BTN) continue;
+        for (int i = 0; i < ql_shown; i++) {
+            if (!ql[i].cmd[0] || !quicklaunch_item_hit(i,x,y)) continue;
             W2kMenu *m = w2k_menu_new();
             w2k_menu_item(m, QL_OPEN, "&Open", NULL, ICO_NONE);
             w2k_menu_default(m);
@@ -1741,7 +1967,7 @@ int taskbar_event(XEvent *e)
     }
     if (e->xbutton.button != Button1) return 1;
 
-    if (!vertical() && w2k_taskbar_showclock && x >= tray_x &&
+    if (!vertical() && w2k_taskbar_showclock && x >= tray_x && y>=BTN_TOP && y<BTN_TOP+BTN_H &&
         !(seven_bar() && x >= tb_w - W7_SLIVER)) {
         /* Double-clicking the clock opens Date/Time Properties. */
         static long last_clock_click;
@@ -1767,13 +1993,21 @@ int taskbar_event(XEvent *e)
         autohide_settle();
         return 1;
     }
-    for (int i = 0; i < NQL; i++) {
-        int qx = vertical() ? TB_PAD : ql_x + i * QL_BTN;
-        int qy = vertical() ? ql_y + i * QL_BTN : by;
-        if (x >= qx && x < qx + (vertical() ? start_w : QL_BTN) &&
-            y >= qy && y < qy + (vertical() ? QL_BTN : BTN_H)) {
+    if(!vertical() && ql_more.w && w2k_rect_hit(&ql_more,x,y)) {
+        W2kMenu *m=w2k_menu_new();
+        for(int i=ql_shown;i<NQL;i++) w2k_menu_item(m,100+i,ql[i].tip,NULL,ql[i].icon);
+        tb_holding++;
+        int id=w2k_menu_popup(m,e->xbutton.x_root,e->xbutton.y_root,MPOP_BOTTOMUP);
+        tb_holding--;w2k_menu_free(m);
+        if(id>=100+ql_shown && id<100+NQL) {
+            if(ql[id-100].cmd[0]) wm_spawn(ql[id-100].cmd);else show_desktop_toggle();
+        }
+        autohide_settle();return 1;
+    }
+    for (int i = 0; i < ql_shown; i++) {
+        if(quicklaunch_item_hit(i,x,y)) {
             if (ql[i].cmd[0]) wm_spawn(ql[i].cmd);
-            else              show_desktop_toggle();
+            else show_desktop_toggle();
             return 1;
         }
     }
@@ -1782,7 +2016,7 @@ int taskbar_event(XEvent *e)
         return 1;
     }
     if (vertical() ? (y >= vol_y - 2 && y < vol_y + 18)
-                   : (x >= vol_x - 2 && x < vol_x + 18)) {
+                   : (x >= vol_x - 2 && x < vol_x + 18 && y>=BTN_TOP && y<BTN_TOP+BTN_H)) {
         tb_holding++;
         volume_popup(vertical() ? tb_x + tb_pw : tb_x + w2k_px(vol_x),
                      vertical() ? tb_y + w2k_px(vol_y) : tb_y);
@@ -1801,5 +2035,6 @@ int taskbar_event(XEvent *e)
         else                               client_restore(c);
         return 1;
     }
+    bar_drag_begin(BAR_DRAG_MOVE,&e->xbutton);
     return 1;
 }

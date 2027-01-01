@@ -248,6 +248,11 @@ int  w2k_taskbar_showclock = 1;
 int  w2k_taskbar_edge = TB_BOTTOM;
 int  w2k_taskbar_rows = 1;
 int  w2k_taskbar_quicklaunch = 1;
+int  w2k_taskbar_ql_row = -1;
+int  w2k_taskbar_ql_offset;
+int  w2k_taskbar_tasks_row;
+int  w2k_taskbar_tasks_offset = -1;
+int  w2k_taskbar_ql_width;
 int  w2k_taskbar_labels;        /* Windows 7's "Never combine" */
 int  w2k_taskbar_small;         /* Windows 7's "Use small icons" */
 
@@ -528,6 +533,11 @@ void w2k_scheme_reset(void)
     w2k_taskbar_edge = TB_BOTTOM;
     w2k_taskbar_rows = 1;
     w2k_taskbar_quicklaunch = 1;
+    w2k_taskbar_ql_row = -1;
+    w2k_taskbar_ql_width = 0;
+    w2k_taskbar_ql_offset = 0;
+    w2k_taskbar_tasks_row = 0;
+    w2k_taskbar_tasks_offset = -1;
     w2k_taskbar_labels = 0;
     w2k_taskbar_small = 0;
     w2k_folder_hidden = 0;
@@ -932,6 +942,36 @@ int w2k_scheme_load(const char *path)
             w2k_taskbar_quicklaunch = atoi(val) != 0;
             continue;
         }
+        if (!strcasecmp(line, "TaskbarQuickLaunchRow")) {
+            w2k_taskbar_ql_row = atoi(val);
+            if(w2k_taskbar_ql_row < -1) w2k_taskbar_ql_row = -1;
+            if(w2k_taskbar_ql_row > 3) w2k_taskbar_ql_row = 3;
+            continue;
+        }
+        if (!strcasecmp(line, "TaskbarQuickLaunchWidth")) {
+            w2k_taskbar_ql_width = atoi(val);
+            if(w2k_taskbar_ql_width < 0) w2k_taskbar_ql_width = 0;
+            if(w2k_taskbar_ql_width > 8192) w2k_taskbar_ql_width = 8192;
+            continue;
+        }
+        if (!strcasecmp(line, "TaskbarQuickLaunchOffset")) {
+            w2k_taskbar_ql_offset=atoi(val);
+            if(w2k_taskbar_ql_offset<0) w2k_taskbar_ql_offset=0;
+            if(w2k_taskbar_ql_offset>8192) w2k_taskbar_ql_offset=8192;
+            continue;
+        }
+        if (!strcasecmp(line, "TaskbarTasksRow")) {
+            w2k_taskbar_tasks_row=atoi(val);
+            if(w2k_taskbar_tasks_row<0) w2k_taskbar_tasks_row=0;
+            if(w2k_taskbar_tasks_row>3) w2k_taskbar_tasks_row=3;
+            continue;
+        }
+        if (!strcasecmp(line, "TaskbarTasksOffset")) {
+            w2k_taskbar_tasks_offset=atoi(val);
+            if(w2k_taskbar_tasks_offset<-1) w2k_taskbar_tasks_offset=-1;
+            if(w2k_taskbar_tasks_offset>8192) w2k_taskbar_tasks_offset=8192;
+            continue;
+        }
         if (!strcasecmp(line, "TaskbarRows")) {
             w2k_taskbar_rows = atoi(val);
             if (w2k_taskbar_rows < 1) w2k_taskbar_rows = 1;
@@ -1145,6 +1185,11 @@ static void write_scheme(FILE *f)
             w2k_taskbar_edge == TB_RIGHT ? "right" : "bottom");
     fprintf(f, "TaskbarRows=%d\n", w2k_taskbar_rows);
     fprintf(f, "TaskbarQuickLaunch=%d\n", w2k_taskbar_quicklaunch);
+    fprintf(f, "TaskbarQuickLaunchRow=%d\n", w2k_taskbar_ql_row);
+    fprintf(f, "TaskbarQuickLaunchWidth=%d\n", w2k_taskbar_ql_width);
+    fprintf(f, "TaskbarQuickLaunchOffset=%d\n", w2k_taskbar_ql_offset);
+    fprintf(f, "TaskbarTasksRow=%d\n", w2k_taskbar_tasks_row);
+    fprintf(f, "TaskbarTasksOffset=%d\n", w2k_taskbar_tasks_offset);
     fprintf(f, "TaskbarLabels=%d\n", w2k_taskbar_labels);
     fprintf(f, "TaskbarSmallIcons=%d\n", w2k_taskbar_small);
     fprintf(f, "StartIcon=%s\n",

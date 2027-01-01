@@ -487,6 +487,11 @@ by dropping `<slug>.ico` into `~/.w2k/icons` (`l2kwm --icons` lists the
 slugs). The cursor set in `cursors/` is installed to `~/.w2k/cursors` and
 turned into the `Windows2000` Xcursor theme by `tools/gencursortheme.py`.
 
+The taskbar can be moved and resized with the mouse. Quick Launch and running
+programs have independent grips for changing their row and order. Task buttons
+fill available rows before becoming narrower; the column below Start remains
+clear. See [taskbar layout and mouse controls](docs/TASKBAR.md).
+
 ## Layout
 
     include/w2k.h    drawing primitives, system colours, fonts, icons, menus
